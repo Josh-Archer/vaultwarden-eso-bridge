@@ -138,6 +138,21 @@
     "path": "examples/01-bridge-auth-secret.yaml",
     "contains": "external-secrets.io/type: webhook"
   },
+  "recheck": {
+    "workflow": ".github/workflows/compat-recheck.yml",
+    "script": "scripts/compat_recheck.py",
+    "schedule": "monthly",
+    "max_age_days": 35,
+    "issue_label": "compat-drift",
+    "must_contain": [
+      "schedule:",
+      "cron:",
+      "workflow_dispatch:",
+      "scripts/compat_recheck.py",
+      "scripts/check-compat-matrix.sh",
+      "compat-drift"
+    ]
+  },
   "workflow": {
     "path": ".github/workflows/test.yml",
     "must_contain": [

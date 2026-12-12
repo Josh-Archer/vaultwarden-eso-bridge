@@ -190,6 +190,29 @@ def render_markdown(matrix: dict) -> str:
             "",
         ]
     )
+    recheck = matrix.get("recheck")
+    if isinstance(recheck, dict):
+        lines.extend(
+            [
+                "## Scheduled recheck",
+                "",
+                f"`{recheck['workflow']}` runs {recheck['schedule']} and on demand. It reruns",
+                "`scripts/check-compat-matrix.sh` against the versions above, then runs",
+                f"`{recheck['script']}`, which reports:",
+                "",
+                f"- this matrix being older than {recheck['max_age_days']} days",
+                "- a stable ESO release newer than the rows above, or a newer patch on a listed minor",
+                f"- an `{bw['package']}` release on npm newer than the pin",
+                "- OSV.dev advisories for the pinned bw CLI, the listed bw CLI versions,",
+                "  and every package in `bw-cli/package-lock.json`",
+                "",
+                f"On drift it opens or updates one issue labeled `{recheck['issue_label']}`.",
+                "Run it locally with `python3 scripts/compat_recheck.py`. It reads only",
+                "public APIs and needs no vault credentials. Exit code 0 means no drift,",
+                "1 means drift, 2 means an upstream lookup failed.",
+                "",
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -392,6 +415,30 @@ def check_examples(root: Path, expected_kinds: dict) -> list[str]:
     return errors
 
 
+def check_recheck(root: Path, matrix: dict) -> list[str]:
+    """The scheduled recheck workflow must exist and run the drift script."""
+    recheck = matrix.get("recheck")
+    if not isinstance(recheck, dict):
+        return ["compat/matrix.json is missing the recheck block"]
+    errors: list[str] = []
+    max_age = recheck.get("max_age_days")
+    if not isinstance(max_age, int) or max_age <= 0:
+        errors.append(f"recheck.max_age_days must be a positive integer, got {max_age!r}")
+    script = root / recheck["script"]
+    if not script.is_file():
+        errors.append(f"missing {recheck['script']}")
+    workflow_path = root / recheck["workflow"]
+    if not workflow_path.is_file():
+        return errors + [f"missing {recheck['workflow']}"]
+    text = workflow_path.read_text(encoding="utf-8")
+    for snippet in recheck["must_contain"]:
+        if snippet not in text:
+            errors.append(f"{recheck['workflow']} is missing {snippet}")
+    if recheck["issue_label"] not in text:
+        errors.append(f"{recheck['workflow']} must use label {recheck['issue_label']}")
+    return errors
+
+
 def check_static(root: Path, matrix: dict) -> list[str]:
     errors: list[str] = []
     pinned = matrix["bw_cli"]["pinned"]
@@ -456,6 +503,8 @@ def check_static(root: Path, matrix: dict) -> list[str]:
         for snippet in workflow["must_contain"]:
             if snippet not in workflow_text:
                 errors.append(f"{workflow['path']} is missing {snippet}")
+
+    errors.extend(check_recheck(root, matrix))
 
     compose_rel = matrix["vaultwarden_integration"]["compose_file"]
     compose_path = root / compose_rel

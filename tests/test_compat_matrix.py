@@ -1,7 +1,10 @@
 """Static checks for the ESO / bw CLI compatibility matrix."""
 
 import importlib.util
+import json
 import pathlib
+import shutil
+import tempfile
 import unittest
 
 
@@ -96,6 +99,28 @@ class CompatMatrixTests(unittest.TestCase):
             "fixture",
         )
         self.assertTrue(any("serviceAccountRef" in error for error in errors), errors)
+
+    def test_recheck_block_requires_workflow_snippets(self):
+        matrix = compat.load_matrix(ROOT)
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="compat-matrix-test-"))
+        try:
+            (tmp / ".github" / "workflows").mkdir(parents=True)
+            (tmp / "scripts").mkdir()
+            (tmp / "scripts" / "compat_recheck.py").write_text("", encoding="utf-8")
+            (tmp / matrix["recheck"]["workflow"]).write_text(
+                "on:\n  workflow_dispatch:\n", encoding="utf-8"
+            )
+            errors = compat.check_recheck(tmp, matrix)
+            self.assertTrue(any("cron:" in e for e in errors), errors)
+            self.assertTrue(any("compat-drift" in e for e in errors), errors)
+            broken = json.loads(json.dumps(matrix))
+            del broken["recheck"]
+            self.assertEqual(
+                compat.check_recheck(tmp, broken),
+                ["compat/matrix.json is missing the recheck block"],
+            )
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_repo_static_checks_pass(self):
         matrix = compat.load_matrix(ROOT)

@@ -106,3 +106,20 @@ The compose bridge service builds the Dockerfile, so it runs the pinned CLI.
 
 CI reads every `examples/*.yaml` document. An `external-secrets.io` object
 whose kind or version is absent from this table fails the check.
+
+## Scheduled recheck
+
+`.github/workflows/compat-recheck.yml` runs monthly and on demand. It reruns
+`scripts/check-compat-matrix.sh` against the versions above, then runs
+`scripts/compat_recheck.py`, which reports:
+
+- this matrix being older than 35 days
+- a stable ESO release newer than the rows above, or a newer patch on a listed minor
+- an `@bitwarden/cli` release on npm newer than the pin
+- OSV.dev advisories for the pinned bw CLI, the listed bw CLI versions,
+  and every package in `bw-cli/package-lock.json`
+
+On drift it opens or updates one issue labeled `compat-drift`.
+Run it locally with `python3 scripts/compat_recheck.py`. It reads only
+public APIs and needs no vault credentials. Exit code 0 means no drift,
+1 means drift, 2 means an upstream lookup failed.

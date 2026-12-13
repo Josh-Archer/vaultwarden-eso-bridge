@@ -73,3 +73,10 @@ Check the matrix locally (needs network; installs each listed `bw` CLI and does 
 ```bash
 ./scripts/check-compat-matrix.sh
 ```
+
+Check for upstream drift and bw CLI advisories (the same check
+`.github/workflows/compat-recheck.yml` runs monthly; exit 1 means drift):
+
+```bash
+python3 scripts/compat_recheck.py
+```

@@ -10,7 +10,11 @@ FROM python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff308
 # dependencies and the ensurepip wheel that can reinstall them.
 COPY bw-cli/package.json bw-cli/package-lock.json /opt/bw-cli/
 
-RUN apk add --no-cache nodejs npm \
+# apk upgrade pulls in Alpine security fixes published after the pinned base
+# image was built (busybox 1.37.0-r32, openssl, sqlite-libs) so the Trivy gate
+# passes until the base digest is next bumped.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache nodejs npm \
     && cd /opt/bw-cli \
     && npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
     && ln -s /opt/bw-cli/node_modules/.bin/bw /usr/local/bin/bw \

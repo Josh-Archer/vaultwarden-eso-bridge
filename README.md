@@ -253,6 +253,7 @@ endpoint, but compose is the supported automated path.
 - `scripts/test-eso-bridge-unit.sh`: unit test entrypoint
 - `scripts/test-eso-bridge-integration.sh`: optional real-Vaultwarden integration test
 - `scripts/check-compat-matrix.sh`: ESO and `bw` CLI compatibility check
+- `scripts/compat_recheck.py`: monthly drift and CVE recheck of the matrix (`.github/workflows/compat-recheck.yml`)
 - `scripts/publish-secrets-platform-bridge-chart.sh`: OCI publish helper
 - `docs/eso-integration.md`: ESO integration walkthrough
 - `docs/compatibility.md`: supported ESO and `bw` CLI versions

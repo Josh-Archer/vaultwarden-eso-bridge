@@ -1,0 +1,109 @@
+name: compat recheck
+
+# Monthly recheck of compat/matrix.json against current External Secrets
+# Operator and bw CLI releases, plus OSV.dev advisories for the pinned bw CLI
+# and its lockfile. On drift it opens (or comments on) one issue labeled
+# compat-drift. Run the same check locally with:
+#   python3 scripts/compat_recheck.py
+
+on:
+  schedule:
+    # 06:17 UTC on the 1st of every month.
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      open_issue:
+        description: "Open or update the compat-drift issue when drift is found"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-recheck
+  cancel-in-progress: false
+
+jobs:
+  recheck:
+    name: compat recheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Recheck recorded versions still pass
+        id: matrix
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/check-compat-matrix.sh
+
+      - name: Check for upstream drift and advisories
+        id: drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          python3 scripts/compat_recheck.py \
+            --json-out .artifacts/compat-recheck.json \
+            --markdown-out .artifacts/compat-recheck.md
+          code=$?
+          set -e
+          echo "exit_code=${code}" >> "${GITHUB_OUTPUT}"
+          cat .artifacts/compat-recheck.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-recheck
+          path: .artifacts/compat-recheck.*
+          if-no-files-found: warn
+
+      # Exit code 2 means an upstream lookup failed, not drift: that only fails
+      # the run below and does not open or comment on the issue.
+      - name: Open or update compat-drift issue
+        if: >-
+          (steps.drift.outputs.exit_code == '1' || steps.matrix.outcome == 'failure') &&
+          (github.event_name == 'schedule' || inputs.open_issue)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MATRIX_OUTCOME: ${{ steps.matrix.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body=.artifacts/compat-recheck-issue.md
+          cp .artifacts/compat-recheck.md "${body}"
+          if [[ "${MATRIX_OUTCOME}" == "failure" ]]; then
+            printf '\n### Recorded versions\n\n`scripts/check-compat-matrix.sh` failed against the versions already in the matrix. See the run log.\n' >> "${body}"
+          fi
+          printf '\nRun: %s\n' "${RUN_URL}" >> "${body}"
+          gh label create compat-drift --color FBCA04 \
+            --description "Scheduled compat matrix recheck found drift" 2>/dev/null || true
+          existing="$(gh issue list --state open --label compat-drift --limit 1 --json number --jq '.[0].number // empty')"
+          if [[ -n "${existing}" ]]; then
+            gh issue comment "${existing}" --body-file "${body}"
+          else
+            gh issue create --title "Compat matrix recheck found drift ($(date -u +%Y-%m))" \
+              --label compat-drift --body-file "${body}"
+          fi
+
+      - name: Fail on drift
+        if: steps.drift.outputs.exit_code != '0' || steps.matrix.outcome == 'failure'
+        run: |
+          echo "compat recheck exit code ${{ steps.drift.outputs.exit_code }}, recorded-version check ${{ steps.matrix.outcome }}"
+          exit 1

@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-11-09",
+  "recorded_on": "2026-12-13",
   "description": "Source of truth for supported External Secrets Operator releases and bw CLI versions. docs/compatibility.md is generated from this file.",
   "generated_doc": "docs/compatibility.md",
   "criteria_doc": "docs/v1-release-criteria.md",
@@ -44,16 +44,23 @@
       },
       {
         "version": "2.14.0",
-        "role": "Latest 2.x when this matrix was recorded",
+        "role": "Latest 2.x when the matrix was first recorded",
         "store_apis_served": ["v1"],
         "pushsecret_served": ["v1alpha1"],
         "notes": "Newest External Secrets release on 2026-11-09. v1beta1 is not served."
+      },
+      {
+        "version": "2.15.0",
+        "role": "Latest 2.x when this matrix was recorded",
+        "store_apis_served": ["v1"],
+        "pushsecret_served": ["v1alpha1"],
+        "notes": "Newest External Secrets release on 2026-12-13. v1beta1 is not served."
       }
     ]
   },
   "bw_cli": {
     "package": "@bitwarden/cli",
-    "pinned": "2026.11.0",
+    "pinned": "2026.11.2",
     "required_commands": ["config", "login", "unlock", "sync", "list", "get", "create", "edit", "delete"],
     "help_checks": [
       {"args": ["--help"], "contains": ["--raw"]},
@@ -80,6 +87,11 @@
       },
       {
         "version": "2026.11.0",
+        "in_image": false,
+        "integration": "Previously exercised with Vaultwarden 1.37.5. Current CI checks npm metadata and CLI help."
+      },
+      {
+        "version": "2026.11.2",
         "in_image": true,
         "integration": "Opt-in CI runs scripts/test-eso-bridge-integration.sh against vaultwarden/server:1.37.5. Password login against Vaultwarden 1.34.3 fails because it lacks /identity/accounts/prelogin/password."
       }

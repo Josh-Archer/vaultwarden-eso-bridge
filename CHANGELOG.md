@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.10.0](https://github.com/Josh-Archer/vaultwarden-eso-bridge/compare/v0.9.8...v0.10.0) (2026-12-13)
+
+
+### Features
+
+* **compat:** monthly recheck of compat matrix drift and bw CLI CVEs ([#97](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/97)) ([fd0c590](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/fd0c59089fbbde7c4b8bd223782947f5a0711d29))
+
+
+### Bug Fixes
+
+* **bw-cli:** bump Bitwarden CLI to 2026.11.2 and refresh the compat matrix ([#103](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/103)) ([b22bc41](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/b22bc4162a2980ea75e3f4c65815cf55b1f825b6)), closes [#98](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/98)
+* **image:** run apk upgrade so Alpine security fixes published after the pinned base image land (Trivy HIGH) ([fd0c590](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/fd0c59089fbbde7c4b8bd223782947f5a0711d29))
+
+
+### Continuous Integration
+
+* **compat:** upload the recheck report from the hidden .artifacts directory ([#102](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/102)) ([129f713](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/129f7138852372cf3479c705d90e997a5e819e57))
+
 ## [0.9.8](https://github.com/Josh-Archer/vaultwarden-eso-bridge/compare/v0.9.7...v0.9.8) (2026-11-24)
 
 

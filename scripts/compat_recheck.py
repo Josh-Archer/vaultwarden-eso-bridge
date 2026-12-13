@@ -261,6 +261,8 @@ def check_bw_latest(matrix: dict, fetcher: Fetcher) -> tuple[list[dict], list[st
         payload = fetcher.get_json(url, headers={"Accept": "application/vnd.npm.install-v1+json"})
     except FetchError as exc:
         return [], [f"npm {package}: {exc}"]
+    if not isinstance(payload, dict) or not isinstance(payload.get("dist-tags", {}), dict):
+        return [], [f"npm {package}: unexpected response shape"]
     latest_text = str(payload.get("dist-tags", {}).get("latest", ""))
     latest = parse_version(latest_text)
     pinned = parse_version(matrix["bw_cli"]["pinned"])
@@ -319,11 +321,14 @@ def osv_batch(fetcher: Fetcher, packages: list[tuple[str, str]]) -> dict[tuple[s
             ]
         }
         payload = fetcher.post_json(f"{OSV_API}/querybatch", body)
-        results = payload.get("results", [])
+        results = payload.get("results", []) if isinstance(payload, dict) else None
+        if not isinstance(results, list):
+            raise FetchError("OSV querybatch returned an unexpected response shape")
         if len(results) != len(chunk):
             raise FetchError("OSV querybatch returned a different number of results")
         for pkg, result in zip(chunk, results):
-            ids = [v["id"] for v in result.get("vulns", []) if "id" in v]
+            vulns = result.get("vulns") if isinstance(result, dict) else None
+            ids = [v["id"] for v in vulns or [] if isinstance(v, dict) and "id" in v]
             if ids:
                 hits[pkg] = ids
     return hits
@@ -353,7 +358,10 @@ def check_cves(
         for vuln_id in ids:
             if vuln_id not in details:
                 try:
-                    details[vuln_id] = fetcher.get_json(f"{OSV_API}/vulns/{vuln_id}")
+                    doc = fetcher.get_json(f"{OSV_API}/vulns/{vuln_id}")
+                    if not isinstance(doc, dict):
+                        raise FetchError("unexpected response shape")
+                    details[vuln_id] = doc
                 except FetchError as exc:
                     errors.append(f"OSV {vuln_id}: {exc}")
                     details[vuln_id] = {"id": vuln_id}
@@ -504,8 +512,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         report = run_checks(args.root, fetcher, today, min_severity=args.min_severity, skip=args.skip)
-    except (OSError, KeyError, ValueError) as exc:
-        print(f"ERROR: cannot read {MATRIX_REL}: {exc}", file=sys.stderr)
+    except (OSError, KeyError, ValueError, AttributeError, TypeError) as exc:
+        # An unreadable or malformed matrix, or an upstream payload of an
+        # unexpected shape, is a failed lookup (exit 2), never drift (exit 1).
+        print(f"ERROR: recheck could not complete: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

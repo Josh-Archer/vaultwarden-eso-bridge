@@ -74,9 +74,11 @@ jobs:
           path: .artifacts/compat-recheck.*
           if-no-files-found: warn
 
+      # Exit code 2 means an upstream lookup failed, not drift: that only fails
+      # the run below and does not open or comment on the issue.
       - name: Open or update compat-drift issue
         if: >-
-          (steps.drift.outputs.exit_code != '0' || steps.matrix.outcome == 'failure') &&
+          (steps.drift.outputs.exit_code == '1' || steps.matrix.outcome == 'failure') &&
           (github.event_name == 'schedule' || inputs.open_issue)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

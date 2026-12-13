@@ -275,6 +275,17 @@ class CveTests(unittest.TestCase):
         self.assertTrue(errors and errors[0].startswith("OSV:"))
 
 
+    def test_malformed_osv_payload_is_error(self):
+        class ListBatch(FakeFetcher):
+            def post_json(self, url, body):
+                return ["not", "a", "dict"]
+
+        with TempRepo(make_matrix()) as root:
+            findings, errors = recheck.check_cves(make_matrix(), root, ListBatch())
+        self.assertEqual(findings, [])
+        self.assertTrue(errors and errors[0].startswith("OSV:"), errors)
+
+
 class ReportTests(unittest.TestCase):
     def test_clean_run_exits_zero(self):
         with TempRepo(make_matrix()) as root:
@@ -357,7 +368,23 @@ class FixtureReplayTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+    def test_malformed_npm_payload_is_lookup_error_not_drift(self):
+        with TempRepo(make_matrix()) as root:
+            fixtures = root / "fixtures"
+            fixtures.mkdir()
+            (fixtures / recheck.fixture_name("GET", NPM_URL)).write_text("[]", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = recheck.main(["--root", str(root), "--today", "2026-11-10",
+                                     "--fixtures", str(fixtures), "--skip", "eso", "--skip", "cve"])
+        self.assertEqual(code, 2)
+
+
 class RepoWiringTests(unittest.TestCase):
+    def test_issue_step_ignores_lookup_failures(self):
+        workflow = (ROOT / ".github" / "workflows" / "compat-recheck.yml").read_text()
+        self.assertIn("steps.drift.outputs.exit_code == '1' || steps.matrix.outcome == 'failure'", workflow)
+
+
     def test_repo_matrix_and_workflow_are_wired(self):
         matrix = json.loads((ROOT / "compat" / "matrix.json").read_text())
         workflow = (ROOT / matrix["recheck"]["workflow"]).read_text()

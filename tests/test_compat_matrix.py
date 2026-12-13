@@ -1,7 +1,10 @@
 """Static checks for the ESO / bw CLI compatibility matrix."""
 
 import importlib.util
+import json
 import pathlib
+import shutil
+import tempfile
 import unittest
 
 
@@ -98,7 +101,6 @@ class CompatMatrixTests(unittest.TestCase):
         self.assertTrue(any("serviceAccountRef" in error for error in errors), errors)
 
     def test_recheck_block_requires_workflow_snippets(self):
-        import json, shutil, tempfile
         matrix = compat.load_matrix(ROOT)
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="compat-matrix-test-"))
         try:

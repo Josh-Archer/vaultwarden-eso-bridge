@@ -380,6 +380,11 @@ class FixtureReplayTests(unittest.TestCase):
 
 
 class RepoWiringTests(unittest.TestCase):
+    def test_report_upload_includes_dot_directory(self):
+        workflow = (ROOT / ".github" / "workflows" / "compat-recheck.yml").read_text()
+        self.assertIn("path: .artifacts/compat-recheck.*", workflow)
+        self.assertIn("include-hidden-files: true", workflow)
+
     def test_issue_step_ignores_lookup_failures(self):
         workflow = (ROOT / ".github" / "workflows" / "compat-recheck.yml").read_text()
         self.assertIn("steps.drift.outputs.exit_code == '1' || steps.matrix.outcome == 'failure'", workflow)

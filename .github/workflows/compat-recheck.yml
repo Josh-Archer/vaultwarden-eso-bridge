@@ -72,6 +72,8 @@ jobs:
         with:
           name: compat-recheck
           path: .artifacts/compat-recheck.*
+          # .artifacts is a dot directory; upload-artifact skips those by default.
+          include-hidden-files: true
           if-no-files-found: warn
 
       # Exit code 2 means an upstream lookup failed, not drift: that only fails

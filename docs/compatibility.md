@@ -3,7 +3,7 @@
 # Compatibility matrix
 
 Supported External Secrets Operator (ESO) releases and Bitwarden `bw` CLI
-versions for this bridge. Recorded on 2026-11-09.
+versions for this bridge. Recorded on 2026-12-13.
 
 Regenerate this page after editing [`compat/matrix.json`](../compat/matrix.json):
 
@@ -45,7 +45,8 @@ different CLI when the value changes. Pin locations: `bw-cli/package.json`, `cha
 | --- | --- | --- | --- | --- |
 | 0.16.2 | Oldest release checked in CI | `v1`, `v1beta1` | `v1alpha1` | Last 0.16 patch. v1 is the storage version and v1beta1 is still served. ESO 0.16.0 is the first release that stores ExternalSecret as v1. ESO 0.15.1 serves v1beta1 only. |
 | 1.3.2 | Latest 1.x checked in CI | `v1` | `v1alpha1` | v1beta1 is still declared on the CRD and is not served. |
-| 2.14.0 | Latest 2.x when this matrix was recorded | `v1` | `v1alpha1` | Newest External Secrets release on 2026-11-09. v1beta1 is not served. |
+| 2.14.0 | Latest 2.x when the matrix was first recorded | `v1` | `v1alpha1` | Newest External Secrets release on 2026-11-09. v1beta1 is not served. |
+| 2.15.0 | Latest 2.x when this matrix was recorded | `v1` | `v1alpha1` | Newest External Secrets release on 2026-12-13. v1beta1 is not served. |
 
 The bridge lists ExternalSecrets at `external-secrets.io/v1` and, on HTTP 404,
 tries `v1beta1` (`chart/vaultwarden-eso-bridge/files/bridge_server.py`).
@@ -83,7 +84,8 @@ token is a Secret labeled `external-secrets.io/type: webhook`, as in
 | 2025.12.0 | no | Previously exercised with Vaultwarden 1.34.3. Current CI checks npm metadata and CLI help. |
 | 2025.12.1 | no | npm metadata and CLI help only. No Vaultwarden login. |
 | 2026.10.1 | no | npm metadata and CLI help only, on Node 22 or newer (package engines). |
-| 2026.11.0 | yes | Opt-in CI runs scripts/test-eso-bridge-integration.sh against vaultwarden/server:1.37.5. Password login against Vaultwarden 1.34.3 fails because it lacks /identity/accounts/prelogin/password. |
+| 2026.11.0 | no | Previously exercised with Vaultwarden 1.37.5. Current CI checks npm metadata and CLI help. |
+| 2026.11.2 | yes | Opt-in CI runs scripts/test-eso-bridge-integration.sh against vaultwarden/server:1.37.5. Password login against Vaultwarden 1.34.3 fails because it lacks /identity/accounts/prelogin/password. |
 
 Commands the bridge runs: `config`, `login`, `unlock`, `sync`, `list`, `get`, `create`, `edit`, `delete`.
 Login and unlock use `--passwordenv` plus the global `--raw` flag.

@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
+import random
 import re
 import secrets as secrets_mod
 import socket
@@ -872,7 +873,17 @@ class AuthMetrics:
         self.negative_cache_hits_total = 0
         self.websocket_notifications_total = 0
         self.websocket_connected = False
+        self.session_recovery_attempts_total: Dict[str, int] = {
+            "success": 0,
+            "failure": 0,
+        }
         self.request_latencies: Dict[Tuple[str, int], Dict[str, Any]] = {}
+
+    def record_session_recovery_attempt(self, result: str) -> None:
+        with self._lock:
+            self.session_recovery_attempts_total[result] = (
+                self.session_recovery_attempts_total.get(result, 0) + 1
+            )
 
     def record_websocket_notification(self) -> None:
         with self._lock:
@@ -929,6 +940,7 @@ class AuthMetrics:
                 "negative_cache_hits_total": self.negative_cache_hits_total,
                 "websocket_notifications_total": self.websocket_notifications_total,
                 "websocket_connected": self.websocket_connected,
+                "session_recovery_attempts_total": dict(self.session_recovery_attempts_total),
             }
 
     def render_prometheus(self, *, session_ready: Optional[bool] = None) -> str:
@@ -940,6 +952,7 @@ class AuthMetrics:
             neg_hits = self.negative_cache_hits_total
             ws_notifications = self.websocket_notifications_total
             ws_connected = self.websocket_connected
+            recovery_attempts = dict(self.session_recovery_attempts_total)
             latencies = {
                 k: {
                     "count": v["count"],
@@ -972,7 +985,13 @@ class AuthMetrics:
             "# HELP bridge_websocket_connected Whether the Vaultwarden WebSocket listener is connected (1/0)",
             "# TYPE bridge_websocket_connected gauge",
             f"bridge_websocket_connected {1 if ws_connected else 0}",
+            "# HELP bridge_session_recovery_attempts_total Background session recovery attempts by result",
+            "# TYPE bridge_session_recovery_attempts_total counter",
         ]
+        for result in sorted(recovery_attempts.keys()):
+            lines.append(
+                f'bridge_session_recovery_attempts_total{{result="{result}"}} {recovery_attempts[result]}'
+            )
         if session_ready is not None:
             lines.extend(
                 [
@@ -1160,6 +1179,127 @@ class MockBackend(SecretBackend):
         pass
 
 
+DEFAULT_RECOVERY_INITIAL_BACKOFF_SECONDS = 5.0
+DEFAULT_RECOVERY_MAX_BACKOFF_SECONDS = 60.0
+DEFAULT_RECOVERY_JITTER_RATIO = 0.2
+
+
+class _SessionRecoveryLoop:
+    """Daemon thread that retries session refresh with exponential backoff while unready."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        is_ready: Callable[[], bool],
+        can_recover: Callable[[], bool],
+        refresh: Callable[[], None],
+        metrics: AuthMetrics,
+        initial_backoff_seconds: float = DEFAULT_RECOVERY_INITIAL_BACKOFF_SECONDS,
+        max_backoff_seconds: float = DEFAULT_RECOVERY_MAX_BACKOFF_SECONDS,
+        jitter_ratio: float = DEFAULT_RECOVERY_JITTER_RATIO,
+        rand_fn: Optional[Callable[[float, float], float]] = None,
+    ) -> None:
+        self._name = name
+        self._is_ready = is_ready
+        self._can_recover = can_recover
+        self._refresh = refresh
+        self._metrics = metrics
+        self._initial_backoff = max(float(initial_backoff_seconds), 0.001)
+        self._max_backoff = max(float(max_backoff_seconds), self._initial_backoff)
+        self._jitter_ratio = max(0.0, min(float(jitter_ratio), 1.0))
+        self._rand_fn = rand_fn or random.uniform
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def _next_delay(self, backoff: float) -> float:
+        bounded = min(backoff, self._max_backoff)
+        if self._jitter_ratio <= 0.0:
+            return bounded
+        low = max(0.001, bounded * (1.0 - self._jitter_ratio))
+        high = min(self._max_backoff, bounded * (1.0 + self._jitter_ratio))
+        return self._rand_fn(low, max(low, high))
+
+    def wake(self) -> None:
+        """Start the recovery daemon thread if needed and signal it to retry."""
+        if not self._can_recover():
+            return
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._wake.set()
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(
+                    target=self._run_loop,
+                    name=f"{self._name}-session-recovery",
+                    daemon=True,
+                )
+                self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        """Stop the recovery thread and wait briefly for it to exit."""
+        with self._lock:
+            self._stop.set()
+            self._wake.set()
+            thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+
+    def _run_loop(self) -> None:
+        while not self._stop.is_set():
+            if not self._wake.wait():
+                continue
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            if self._is_ready() or not self._can_recover():
+                continue
+
+            backoff = self._initial_backoff
+            attempt = 0
+            while not self._stop.is_set() and not self._is_ready() and self._can_recover():
+                delay = self._next_delay(backoff)
+                if self._stop.wait(delay):
+                    break
+                if self._is_ready() or not self._can_recover():
+                    break
+                attempt += 1
+                LOGGER.info(
+                    "%s session state transition: unready -> recovering (attempt=%d)",
+                    self._name,
+                    attempt,
+                )
+                try:
+                    self._refresh()
+                except Exception as exc:
+                    self._metrics.record_session_recovery_attempt("failure")
+                    backoff = min(backoff * 2.0, self._max_backoff)
+                    LOGGER.warning(
+                        "%s session state transition: recovering -> unready (attempt=%d, error=%s)",
+                        self._name,
+                        attempt,
+                        exc,
+                    )
+                else:
+                    if self._is_ready():
+                        self._metrics.record_session_recovery_attempt("success")
+                        LOGGER.info(
+                            "%s session state transition: recovering -> ready (attempts=%d)",
+                            self._name,
+                            attempt,
+                        )
+                        break
+                    self._metrics.record_session_recovery_attempt("failure")
+                    backoff = min(backoff * 2.0, self._max_backoff)
+                    LOGGER.warning(
+                        "%s session state transition: recovering -> unready (attempt=%d, still unready after refresh)",
+                        self._name,
+                        attempt,
+                    )
+
+
 class BwCliBackend(SecretBackend):
     """Vaultwarden/Bitwarden lookup via bw CLI."""
 
@@ -1178,6 +1318,9 @@ class BwCliBackend(SecretBackend):
         metrics: Optional[AuthMetrics] = None,
         negative_cache_ttl_seconds: int = 15,
         duplicate_item_policy: str = "error",
+        recovery_initial_backoff_seconds: float = DEFAULT_RECOVERY_INITIAL_BACKOFF_SECONDS,
+        recovery_max_backoff_seconds: float = DEFAULT_RECOVERY_MAX_BACKOFF_SECONDS,
+        recovery_jitter_ratio: float = DEFAULT_RECOVERY_JITTER_RATIO,
     ):
         if duplicate_item_policy not in DUPLICATE_ITEM_POLICIES:
             raise ValueError(
@@ -1200,17 +1343,39 @@ class BwCliBackend(SecretBackend):
         self._folder_id: Optional[str] = None
         self._cache_lock = threading.RLock()
         self._bw_lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self._ready_lock = threading.Lock()
         self._session_ready = False
+        self._recovery = _SessionRecoveryLoop(
+            name="bw-cli",
+            is_ready=self.is_ready,
+            can_recover=self._can_recover,
+            refresh=self._refresh_session,
+            metrics=self.metrics,
+            initial_backoff_seconds=recovery_initial_backoff_seconds,
+            max_backoff_seconds=recovery_max_backoff_seconds,
+            jitter_ratio=recovery_jitter_ratio,
+        )
         # Cache entries: (expiry_timestamp, Optional[Dict[item]], Optional[SecretLookupError])
         self._item_cache: Dict[Tuple[str, str], Tuple[float, Optional[Dict], Optional[SecretLookupError]]] = {}
 
         self._bootstrap_auth(record_metric=False)
         self._set_session_ready(True)
 
+    def _can_recover(self) -> bool:
+        return bool((self.bw_email and self.bw_password) or self.session)
+
+    def stop_recovery(self, timeout: float = 2.0) -> None:
+        self._recovery.stop(timeout=timeout)
+
     def _set_session_ready(self, ready: bool) -> None:
         with self._ready_lock:
+            was_ready = self._session_ready
             self._session_ready = ready
+        if not ready:
+            if was_ready:
+                LOGGER.warning("bw-cli session state transition: ready -> unready")
+            self._recovery.wake()
 
     def is_ready(self) -> bool:
         with self._ready_lock:
@@ -1256,16 +1421,17 @@ class BwCliBackend(SecretBackend):
 
     def _refresh_session(self) -> None:
         """Re-bootstrap auth and record success/failure metrics."""
-        try:
-            self._bootstrap_auth(record_metric=False)
-            self._set_session_ready(True)
-            self.metrics.record_success()
-            LOGGER.info("bw-cli session refresh succeeded")
-        except Exception as exc:
-            self._set_session_ready(False)
-            self.metrics.record_failure()
-            LOGGER.error("bw-cli session refresh failed: %s", exc)
-            raise
+        with self._refresh_lock:
+            try:
+                self._bootstrap_auth(record_metric=False)
+                self._set_session_ready(True)
+                self.metrics.record_success()
+                LOGGER.info("bw-cli session refresh succeeded")
+            except Exception as exc:
+                self._set_session_ready(False)
+                self.metrics.record_failure()
+                LOGGER.error("bw-cli session refresh failed: %s", exc)
+                raise
 
     def _run_bw_json(self, args: List[str]) -> Dict:
         for attempt in range(2):
@@ -1761,6 +1927,9 @@ class BwsBackend(SecretBackend):
         command_timeout_seconds: int = 60,
         metrics: Optional[AuthMetrics] = None,
         http_client: Optional[Any] = None,
+        recovery_initial_backoff_seconds: float = DEFAULT_RECOVERY_INITIAL_BACKOFF_SECONDS,
+        recovery_max_backoff_seconds: float = DEFAULT_RECOVERY_MAX_BACKOFF_SECONDS,
+        recovery_jitter_ratio: float = DEFAULT_RECOVERY_JITTER_RATIO,
     ):
         self.access_token = access_token.strip()
         self.server_url = (server_url.strip() or "https://vault.bitwarden.com/api").rstrip("/")
@@ -1772,13 +1941,56 @@ class BwsBackend(SecretBackend):
         self.metrics = metrics or AuthMetrics()
         self._http_client = http_client
         self._cache_lock = threading.RLock()
+        self._refresh_lock = threading.Lock()
         self._ready_lock = threading.Lock()
         self._session_ready = bool(self.access_token)
+        self._recovery = _SessionRecoveryLoop(
+            name="bws",
+            is_ready=self.is_ready,
+            can_recover=lambda: bool(self.access_token),
+            refresh=self._refresh_session,
+            metrics=self.metrics,
+            initial_backoff_seconds=recovery_initial_backoff_seconds,
+            max_backoff_seconds=recovery_max_backoff_seconds,
+            jitter_ratio=recovery_jitter_ratio,
+        )
         # Cache entries: (expiry_timestamp, Optional[Dict[str, Any]], Optional[SecretLookupError])
         self._item_cache: Dict[Tuple[str, str], Tuple[float, Optional[Dict[str, Any]], Optional[SecretLookupError]]] = {}
 
         if not self.access_token:
             LOGGER.warning("BWS_ACCESS_TOKEN is empty; BwsBackend will not be ready until a valid token is provided")
+
+    def stop_recovery(self, timeout: float = 2.0) -> None:
+        self._recovery.stop(timeout=timeout)
+
+    def _set_session_ready(self, ready: bool) -> None:
+        with self._ready_lock:
+            was_ready = self._session_ready
+            self._session_ready = ready
+        if not ready:
+            if was_ready:
+                LOGGER.warning("bws session state transition: ready -> unready")
+            self._recovery.wake()
+
+    def _refresh_session(self) -> None:
+        """Probe the BWS API and restore readiness on success."""
+        with self._refresh_lock:
+            try:
+                if not self.access_token:
+                    raise AuthError(
+                        "BWS_ACCESS_TOKEN is empty",
+                        hint="Set BWS_ACCESS_TOKEN machine access token.",
+                    )
+                endpoint = f"secrets?projectId={self.project_id}" if self.project_id else "secrets"
+                self._api_request("GET", endpoint)
+                self._set_session_ready(True)
+                self.metrics.record_success()
+                LOGGER.info("bws session refresh succeeded")
+            except Exception as exc:
+                self._set_session_ready(False)
+                self.metrics.record_failure()
+                LOGGER.error("bws session refresh failed: %s", exc)
+                raise
 
     def is_ready(self) -> bool:
         with self._ready_lock:
@@ -1816,8 +2028,7 @@ class BwsBackend(SecretBackend):
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             if exc.code in (401, 403):
-                with self._ready_lock:
-                    self._session_ready = False
+                self._set_session_ready(False)
                 raise AuthError(
                     f"BWS authentication failed (HTTP {exc.code}): {body or exc.reason}",
                     hint="Check BWS_ACCESS_TOKEN machine access token.",

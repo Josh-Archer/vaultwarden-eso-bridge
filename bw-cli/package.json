@@ -9,6 +9,8 @@
   "overrides": {
     "node-forge": "1.4.4",
     "multer": "2.5.0",
-    "tmp": "0.2.7"
+    "tmp": "0.2.7",
+    "papaparse": "5.7.1",
+    "parse5": "8.1.1"
   }
 }

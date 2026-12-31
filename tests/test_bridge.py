@@ -849,6 +849,7 @@ class BridgeUnitTests(unittest.TestCase):
                     cache_ttl_seconds=120,
                     command_timeout_seconds=20,
                 )
+        self.addCleanup(backend.stop_recovery)
 
         with patch.object(
             backend,
@@ -3861,6 +3862,138 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertIn("item=ns1/mysec", log_entry)
         self.assertNotIn("namespace=ns1", log_entry)
         self.assertEqual(log_entry.count("namespace="), 1)  # only caller_namespace=-
+
+    def test_bw_cli_backend_recovers_after_transient_503_without_http_traffic(self):
+        with patch.object(bridge.BwCliBackend, "_run_bw_raw", return_value=""):
+            with patch.object(bridge.BwCliBackend, "_validate_session", return_value=True):
+                backend = bridge.BwCliBackend(
+                    bw_path="bw",
+                    folder_name="",
+                    org_id="",
+                    item_template="{namespace}/{secret}",
+                    bw_server="",
+                    bw_email="user@example.com",
+                    bw_password="password",
+                    bw_session="initial-session",
+                    cache_ttl_seconds=120,
+                    command_timeout_seconds=20,
+                    recovery_initial_backoff_seconds=0.02,
+                    recovery_max_backoff_seconds=0.08,
+                    recovery_jitter_ratio=0.0,
+                )
+        self.addCleanup(backend.stop_recovery)
+
+        # Fail initial refresh (caller path) and first background recovery attempt with 503,
+        # then succeed on the second background recovery attempt.
+        attempts = {"login": 0}
+
+        def fake_run_bw_raw(args, *, include_session=True, extra_env=None, tolerate_failure=False):
+            if args[:1] == ["login"]:
+                attempts["login"] += 1
+                if attempts["login"] <= 2:
+                    raise bridge.BwCliError("HTTP 503 Service Unavailable")
+                return "recovered-session"
+            if args[:1] == ["sync"]:
+                return ""
+            return ""
+
+        def fake_validate_session(session):
+            return session == "recovered-session"
+
+        with patch.object(backend, "_run_bw_raw", side_effect=fake_run_bw_raw):
+            with patch.object(backend, "_validate_session", side_effect=fake_validate_session):
+                with self.assertLogs(bridge.LOGGER, level="INFO") as captured:
+                    with self.assertRaises(bridge.BwCliError):
+                        backend._refresh_session()
+
+                    self.assertFalse(backend.is_ready())
+                    self.assertEqual(backend.session, "")
+
+                    # Zero incoming HTTP traffic: background thread must self-recover.
+                    self.assertTrue(_wait_until(backend.is_ready, timeout=2.0))
+
+        self.assertEqual(backend.session, "recovered-session")
+        self.assertEqual(attempts["login"], 3)
+        metrics = backend.metrics_text()
+        self.assertIn("bridge_bw_session_ready 1", metrics)
+        self.assertIn('bridge_session_recovery_attempts_total{result="failure"} 1', metrics)
+        self.assertIn('bridge_session_recovery_attempts_total{result="success"} 1', metrics)
+
+        joined_logs = "\n".join(captured.output)
+        self.assertIn("ready -> unready", joined_logs)
+        self.assertIn("unready -> recovering", joined_logs)
+        self.assertIn("recovering -> unready", joined_logs)
+        self.assertIn("recovering -> ready", joined_logs)
+
+    def test_bws_backend_recovers_after_auth_failure_without_http_traffic(self):
+        attempts = {"calls": 0}
+
+        def fake_api_request(method, endpoint, payload=None):
+            attempts["calls"] += 1
+            if attempts["calls"] == 1:
+                raise bridge.BwsError("BWS API error (HTTP 503): Service Unavailable")
+            return {"data": []}
+
+        backend = bridge.BwsBackend(
+            access_token="mock-bws-token",
+            recovery_initial_backoff_seconds=0.02,
+            recovery_max_backoff_seconds=0.08,
+            recovery_jitter_ratio=0.0,
+        )
+        self.addCleanup(backend.stop_recovery)
+        self.assertTrue(backend.is_ready())
+
+        with patch.object(backend, "_api_request", side_effect=fake_api_request):
+            backend._set_session_ready(False)
+            self.assertFalse(backend.is_ready())
+            self.assertTrue(_wait_until(backend.is_ready, timeout=2.0))
+
+        self.assertEqual(attempts["calls"], 2)
+        metrics = backend.metrics_text()
+        self.assertIn("bridge_bw_session_ready 1", metrics)
+        self.assertIn('bridge_session_recovery_attempts_total{result="failure"} 1', metrics)
+        self.assertIn('bridge_session_recovery_attempts_total{result="success"} 1', metrics)
+
+    def test_bws_backend_empty_token_does_not_start_recovery(self):
+        backend = bridge.BwsBackend(
+            access_token="",
+            recovery_initial_backoff_seconds=0.01,
+            recovery_max_backoff_seconds=0.05,
+        )
+        self.addCleanup(backend.stop_recovery)
+        backend._set_session_ready(False)
+        self.assertFalse(backend.is_ready())
+        self.assertIsNone(backend._recovery._thread)
+
+    def test_session_recovery_loop_backoff_cap_and_jitter(self):
+        metrics = bridge.AuthMetrics()
+        loop_low = bridge._SessionRecoveryLoop(
+            name="test",
+            is_ready=lambda: True,
+            can_recover=lambda: True,
+            refresh=lambda: None,
+            metrics=metrics,
+            initial_backoff_seconds=5.0,
+            max_backoff_seconds=60.0,
+            jitter_ratio=0.2,
+            rand_fn=lambda lo, hi: lo,
+        )
+        loop_high = bridge._SessionRecoveryLoop(
+            name="test",
+            is_ready=lambda: True,
+            can_recover=lambda: True,
+            refresh=lambda: None,
+            metrics=metrics,
+            initial_backoff_seconds=5.0,
+            max_backoff_seconds=60.0,
+            jitter_ratio=0.2,
+            rand_fn=lambda lo, hi: hi,
+        )
+        self.assertAlmostEqual(loop_low._next_delay(5.0), 4.0)
+        self.assertAlmostEqual(loop_high._next_delay(5.0), 6.0)
+        self.assertAlmostEqual(loop_low._next_delay(120.0), 48.0)
+        self.assertAlmostEqual(loop_high._next_delay(120.0), 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

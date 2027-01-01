@@ -133,7 +133,7 @@ def render_markdown(matrix: dict) -> str:
         "",
         "The bridge lists ExternalSecrets at `external-secrets.io/v1` and, on HTTP 404,",
         "tries `v1beta1` (`chart/vaultwarden-eso-bridge/files/bridge_server.py`).",
-        "0.16.2 serves both, so the `v1` list succeeds. The 1.x and 2.x rows serve",
+        "0.16.2 serves both, so the `v1` list succeeds. The 1.x, 2.x, and 3.x rows serve",
         "`v1` only, so that list also stops on the first response.",
         "",
         "### Webhook contract these releases serve",

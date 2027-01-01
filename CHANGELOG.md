@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.1](https://github.com/Josh-Archer/vaultwarden-eso-bridge/compare/v0.10.0...v0.10.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **bw-cli:** add background session-recovery loop for unready backends ([#105](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/105)) ([0a1856a](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/0a1856a8301af801319d35dbb7cd140ba3c8bad7))
+* **bw-cli:** override node-forge and ws to patched versions ([#107](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/107)) ([d4ab251](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/d4ab251a9383fdda3e8c7aff5f4944431b65fd8c))
+* **compat:** clear bw CLI advisories and add ESO 3.0.0 ([#109](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/109)) ([dfa56c8](https://github.com/Josh-Archer/vaultwarden-eso-bridge/commit/dfa56c8ba88102fd5ac09348ee7c7bb9295cb5c1)), closes [#108](https://github.com/Josh-Archer/vaultwarden-eso-bridge/issues/108)
+
 ## [0.10.0](https://github.com/Josh-Archer/vaultwarden-eso-bridge/compare/v0.9.8...v0.10.0) (2026-12-13)
 
 

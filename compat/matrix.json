@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-13",
+  "recorded_on": "2027-01-01",
   "description": "Source of truth for supported External Secrets Operator releases and bw CLI versions. docs/compatibility.md is generated from this file.",
   "generated_doc": "docs/compatibility.md",
   "criteria_doc": "docs/v1-release-criteria.md",
@@ -51,10 +51,17 @@
       },
       {
         "version": "2.15.0",
-        "role": "Latest 2.x when this matrix was recorded",
+        "role": "Latest 2.x checked in CI",
         "store_apis_served": ["v1"],
         "pushsecret_served": ["v1alpha1"],
         "notes": "Newest External Secrets release on 2026-12-13. v1beta1 is not served."
+      },
+      {
+        "version": "3.0.0",
+        "role": "Latest 3.x when this matrix was recorded",
+        "store_apis_served": ["v1"],
+        "pushsecret_served": ["v1alpha1"],
+        "notes": "Newest External Secrets release on 2027-01-01. v1beta1 is no longer declared; the v1 webhook provider schema is unchanged from 2.15.0."
       }
     ]
   },
